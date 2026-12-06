@@ -10,7 +10,10 @@ insert_final_newline = true
 trim_trailing_whitespace = true
 
 # shfmt reads these; it formats shell scripts and bats files with tabs.
-[{*.sh,*.bats,plugins/*/scripts/*}]
+[*.{sh,bats}]
+indent_style = tab
+
+[plugins/*/scripts/*]
 indent_style = tab
 
 [*.md]
