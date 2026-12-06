@@ -1,0 +1,182 @@
+#!/bin/bash
+# Keep a Mac awake, scoped to the calling Claude Code session.
+#
+# Usage: caffeine on [duration] [display] | off [all] | status
+#   duration: 90, 90s, 30m, 2h (default: until off or session end)
+#   display:  also keep the screen awake (caffeinate -d)
+#
+# Inside a Claude Code session, state is per session and caffeinate exits together with
+# that session's `claude` process (-w). Outside one, a single shared instance is used.
+# Limits: cannot prevent lid-close sleep (except clamshell mode on AC power);
+# system-sleep prevention (-s) only applies on AC power.
+#
+# Must stay compatible with macOS /bin/bash 3.2.
+
+set -u
+
+usage() {
+	echo "Usage: caffeine on [duration] [display] | off [all] | status"
+}
+
+if [ "$(uname -s)" != Darwin ] || ! command -v caffeinate >/dev/null 2>&1; then
+	echo "caffeine: macOS only (needs /usr/bin/caffeinate)" >&2
+	exit 1
+fi
+
+state_dir="${TMPDIR:-/tmp}"
+state_dir="${state_dir%/}/claude-caffeine"
+mkdir -p "$state_dir"
+
+# Basename of a process's executable; ps pads comm with trailing spaces.
+proc_name() {
+	local comm
+	comm=$(ps -o comm= -p "$1" 2>/dev/null) || return 1
+	comm="${comm%"${comm##*[![:space:]]}"}"
+	echo "${comm##*/}"
+}
+
+# Nearest ancestor named `claude`, i.e. the session that invoked us.
+session_pid() {
+	local pid=$PPID
+	while [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+		if [ "$(proc_name "$pid")" = claude ]; then
+			echo "$pid"
+			return 0
+		fi
+		pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+	done
+	return 1
+}
+
+# Guards against PID reuse: only a live process named caffeinate counts.
+is_caffeinate() {
+	case $1 in '' | *[!0-9]*) return 1 ;; esac
+	[ "$(proc_name "$1")" = caffeinate ]
+}
+
+# State file format: "<caffeinate pid> <description>"
+read_state() {
+	state_pid=
+	state_desc=
+	read -r state_pid state_desc <"$1" || true
+}
+
+prune() {
+	local f
+	for f in "$state_dir"/*.state; do
+		[ -e "$f" ] || continue
+		read_state "$f"
+		is_caffeinate "$state_pid" || rm -f "$f"
+	done
+}
+
+stop_file() {
+	[ -e "$1" ] || return 1
+	read_state "$1"
+	if is_caffeinate "$state_pid"; then
+		kill "$state_pid" 2>/dev/null
+	fi
+	rm -f "$1"
+}
+
+do_status() {
+	local others=0 f msg
+	for f in "$state_dir"/*.state; do
+		[ -e "$f" ] && [ "$f" != "$file" ] && others=$((others + 1))
+	done
+	if [ -e "$file" ]; then
+		read_state "$file"
+		msg="Caffeinated ($state_desc; $scope)"
+	else
+		msg="Not caffeinated ($scope)"
+	fi
+	[ "$others" -gt 0 ] && msg="$msg; $others other active"
+	echo "$msg"
+}
+
+do_on() {
+	local arg secs='' dur='' display='' n unit pid desc
+	local args=(-ims)
+	for arg in "$@"; do
+		if [ "$arg" = display ]; then
+			display=1
+		elif [[ $arg =~ ^([0-9]+)([smh]?)$ ]]; then
+			n=$((10#${BASH_REMATCH[1]}))
+			unit=${BASH_REMATCH[2]}
+			if [ "$n" -eq 0 ]; then
+				echo "Invalid duration: $arg (must be greater than 0)"
+				return 1
+			fi
+			case $unit in
+			m) secs=$((n * 60)) ;;
+			h) secs=$((n * 3600)) ;;
+			*) secs=$n ;;
+			esac
+			dur=$arg
+		else
+			echo "Invalid argument: $arg (use a duration like 90, 30m, 2h, and/or 'display')"
+			return 1
+		fi
+	done
+	[ -n "$display" ] && args=(-dims)
+	[ -n "$secs" ] && args+=(-t "$secs")
+	[ "$key" != shared ] && args+=(-w "$key")
+
+	stop_file "$file" || true
+	nohup caffeinate "${args[@]}" >/dev/null 2>&1 &
+	pid=$!
+	disown "$pid" 2>/dev/null || true
+
+	desc="pid $pid"
+	[ -n "$dur" ] && desc="$desc, $dur"
+	[ -n "$display" ] && desc="$desc, display on"
+	echo "$pid $desc" >"$file"
+	echo "Caffeinated ($desc; $scope)"
+}
+
+do_off() {
+	local f n=0
+	if [ $# -eq 0 ]; then
+		if stop_file "$file"; then
+			echo "Decaffeinated ($scope)"
+		else
+			echo "Not caffeinated ($scope)"
+		fi
+	elif [ $# -eq 1 ] && [ "$1" = all ]; then
+		for f in "$state_dir"/*.state; do
+			stop_file "$f" && n=$((n + 1))
+		done
+		echo "Decaffeinated all ($n stopped)"
+	else
+		echo "Invalid argument: $* (use 'all' or nothing)"
+		return 1
+	fi
+}
+
+prune
+if key=$(session_pid); then
+	scope="session"
+else
+	key=shared
+	scope="shared, not tied to a session"
+fi
+file="$state_dir/$key.state"
+
+cmd=${1:-status}
+[ $# -gt 0 ] && shift
+case $cmd in
+on) do_on "$@" ;;
+off) do_off "$@" ;;
+status)
+	if [ $# -gt 0 ]; then
+		echo "Invalid argument: $*"
+		exit 1
+	fi
+	do_status
+	;;
+-h | --help | help) usage ;;
+*)
+	usage >&2
+	exit 1
+	;;
+esac

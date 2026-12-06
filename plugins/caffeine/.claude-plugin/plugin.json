@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "caffeine",
+  "version": "0.1.0",
+  "description": "Keep your Mac awake from Claude Code, per session, with optional duration and display control (macOS only).",
+  "author": {
+    "name": "ThomasKiljanczykDev",
+    "url": "https://github.com/ThomasKiljanczykDev"
+  },
+  "homepage": "https://github.com/ThomasKiljanczykDev/claude-plugins/tree/main/plugins/caffeine",
+  "repository": "https://github.com/ThomasKiljanczykDev/claude-plugins",
+  "license": "MIT",
+  "keywords": [
+    "caffeinate",
+    "sleep",
+    "macos",
+    "power"
+  ],
+  "network": {
+    "hosts": []
+  }
+}

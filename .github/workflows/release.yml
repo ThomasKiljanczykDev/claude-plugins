@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags: ["*-v[0-9]*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check tag against plugin.json
+        id: tag
+        run: |
+          tag="$GITHUB_REF_NAME"
+          plugin="${tag%-v*}"
+          version="${tag##*-v}"
+          manifest="plugins/$plugin/.claude-plugin/plugin.json"
+          if [ ! -f "$manifest" ]; then
+            echo "::error::Tag $tag names no plugin: $manifest does not exist"
+            exit 1
+          fi
+          actual=$(jq -r .version "$manifest")
+          if [ "$actual" != "$version" ]; then
+            echo "::error::Tag $tag does not match $manifest version $actual"
+            exit 1
+          fi
+          {
+            echo "plugin=$plugin"
+            echo "version=$version"
+          } >>"$GITHUB_OUTPUT"
+      - name: Extract changelog section
+        env:
+          PLUGIN: ${{ steps.tag.outputs.plugin }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' "plugins/$PLUGIN/CHANGELOG.md" >"$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::plugins/$PLUGIN/CHANGELOG.md has no section for $VERSION"
+            exit 1
+          fi
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLUGIN: ${{ steps.tag.outputs.plugin }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$PLUGIN $VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --verify-tag

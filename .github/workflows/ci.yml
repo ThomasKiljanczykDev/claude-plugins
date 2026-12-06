@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # renovate: datasource=npm depName=@anthropic-ai/claude-code
+  CLAUDE_CODE_VERSION: "2.1.337"
+  DISABLE_AUTOUPDATER: "1"
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install linters
+        run: brew install shellcheck shfmt actionlint
+      - name: shellcheck
+        run: shellcheck plugins/*/scripts/* tests/*.bats
+      - name: shfmt
+        run: shfmt -d plugins tests
+      - name: actionlint
+        run: actionlint
+
+  validate:
+    name: Validate plugins
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Claude Code
+        run: npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      - name: Validate marketplace
+        run: claude plugin validate . --strict
+      - name: Validate plugins
+        run: |
+          for dir in plugins/*/; do
+            claude plugin validate "$dir" --strict
+          done
+      - name: Install from the marketplace
+        env:
+          CLAUDE_CONFIG_DIR: ${{ runner.temp }}/claude-config
+        run: |
+          marketplace=$(jq -r .name .claude-plugin/marketplace.json)
+          claude plugin marketplace add "$GITHUB_WORKSPACE"
+          for plugin in $(jq -r '.plugins[].name' .claude-plugin/marketplace.json); do
+            id="$plugin@$marketplace"
+            claude plugin install "$id"
+            claude plugin list --json | jq -e --arg id "$id" 'any(.[]; .id == $id and .enabled)' >/dev/null \
+              || { echo "::error::$id is not installed and enabled"; exit 1; }
+          done
+
+  test:
+    name: Test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install bats
+        run: brew install bats-core
+      - name: Run tests
+        run: bats --print-output-on-failure tests/
