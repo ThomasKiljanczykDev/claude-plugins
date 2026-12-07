@@ -19,6 +19,12 @@ costs nothing once the session is closed.
 /plugin install caffeine@thomaskiljanczyk
 ```
 
+## Automatic mode
+
+Hooks keep the Mac awake while Claude is working, with no command needed: awake (up to 1
+hour) from each prompt until Claude finishes, asks for input, or the session ends. A manual
+`/caffeine:on` always wins: hooks neither replace nor stop it.
+
 ## Usage
 
 | Command | What it does |
