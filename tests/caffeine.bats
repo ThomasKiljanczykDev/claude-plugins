@@ -227,3 +227,31 @@ state_files() {
 	[ "$status" -eq 1 ]
 	[ "$output" = "caffeine: macOS only (needs /usr/bin/caffeinate)" ]
 }
+
+@test "hook start keeps the session awake, hook stop releases it" {
+	in_session '"$CAFFEINE" hook start'
+	[ -z "$output" ]
+	[ "$(state_files)" = 1 ]
+	in_session '"$CAFFEINE" status'
+	[[ $output == *auto* ]]
+	in_session '"$CAFFEINE" hook stop'
+	[ -z "$output" ]
+	[ "$(state_files)" = 0 ]
+}
+
+@test "hook start does not replace a manual instance" {
+	in_session '"$CAFFEINE" on 2h; "$CAFFEINE" hook start; "$CAFFEINE" status'
+	[[ $output == *2h* ]]
+	[[ $output != *auto* ]]
+}
+
+@test "hook stop does not stop a manual instance" {
+	in_session '"$CAFFEINE" on 2h; "$CAFFEINE" hook stop; "$CAFFEINE" status'
+	[[ $output == *"Caffeinated"* ]]
+	[ "$(state_files)" = 1 ]
+}
+
+@test "hook rejects an unknown action" {
+	in_session '"$CAFFEINE" hook nope; echo "rc=$?"'
+	[[ $output == *"rc=1"* ]]
+}

@@ -1,9 +1,11 @@
 #!/bin/bash
 # Keep a Mac awake, scoped to the calling Claude Code session.
 #
-# Usage: caffeine on [duration] [display] | off [all] | status
+# Usage: caffeine on [duration] [display] | off [all] | status | hook start|stop
 #   duration: 90, 90s, 30m, 2h (default: until off or session end)
 #   display:  also keep the screen awake (caffeinate -d)
+#   hook:     used by the plugin's hooks. start = awake for up to 1h unless a manual `on` is
+#             active; stop = release, but only an instance that hook start created. Silent.
 #
 # Inside a Claude Code session, state is per session and caffeinate exits together with
 # that session's `claude` process (-w). Outside one, a single shared instance is used.
@@ -15,7 +17,7 @@
 set -u
 
 usage() {
-	echo "Usage: caffeine on [duration] [display] | off [all] | status"
+	echo "Usage: caffeine on [duration] [display] | off [all] | status | hook start|stop"
 }
 
 if [ "$(uname -s)" != Darwin ] || ! command -v caffeinate >/dev/null 2>&1; then
@@ -95,11 +97,13 @@ do_status() {
 }
 
 do_on() {
-	local arg secs='' dur='' display='' n unit pid desc
+	local arg secs='' dur='' display='' auto='' n unit pid desc
 	local args=(-ims)
 	for arg in "$@"; do
 		if [ "$arg" = display ]; then
 			display=1
+		elif [ "$arg" = auto ]; then
+			auto=1
 		elif [[ $arg =~ ^([0-9]+)([smh]?)$ ]]; then
 			n=$((10#${BASH_REMATCH[1]}))
 			unit=${BASH_REMATCH[2]}
@@ -130,6 +134,7 @@ do_on() {
 	desc="pid $pid"
 	[ -n "$dur" ] && desc="$desc, $dur"
 	[ -n "$display" ] && desc="$desc, display on"
+	[ -n "$auto" ] && desc="$desc, auto"
 	echo "$pid $desc" >"$file"
 	echo "Caffeinated ($desc; $scope)"
 }
@@ -153,6 +158,30 @@ do_off() {
 	fi
 }
 
+# Hook-driven instances are tagged "auto" so hooks never override or stop a manual `on`.
+is_auto_state() {
+	[ -e "$file" ] || return 1
+	read_state "$file"
+	case $state_desc in *auto*) return 0 ;; *) return 1 ;; esac
+}
+
+do_hook() {
+	case ${1:-} in
+	start)
+		if [ -e "$file" ] && ! is_auto_state; then
+			return 0
+		fi
+		do_on 1h auto >/dev/null
+		;;
+	stop)
+		if is_auto_state; then
+			stop_file "$file"
+		fi
+		;;
+	*) return 1 ;;
+	esac
+}
+
 prune
 if key=$(session_pid); then
 	scope="session"
@@ -174,6 +203,7 @@ status)
 	fi
 	do_status
 	;;
+hook) do_hook "$@" ;;
 -h | --help | help) usage ;;
 *)
 	usage >&2
