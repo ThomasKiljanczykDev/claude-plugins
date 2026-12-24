@@ -15,7 +15,7 @@ concurrency:
 
 env:
   # renovate: datasource=npm depName=@anthropic-ai/claude-code
-  CLAUDE_CODE_VERSION: "2.1.357"
+  CLAUDE_CODE_VERSION: "2.1.358"
   DISABLE_AUTOUPDATER: "1"
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
 
